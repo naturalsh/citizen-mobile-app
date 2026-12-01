@@ -27,7 +27,10 @@
     <button id="exercise" class="exercise" type="button" hidden></button>
 
     <header class="top">
-        <h1 id="name">Safe places</h1>
+        <div class="title-stack">
+            <h1 id="name">Safe places</h1>
+            <select id="area-select" class="area-select" aria-label="Select scenario area" hidden></select>
+        </div>
         <button id="install-btn" class="round install-btn" type="button" aria-label="Install app" hidden><span class="ico ico-install" aria-hidden="true"></span></button>
         <button id="view-toggle" class="round view-toggle" type="button" aria-label="Mobile view" aria-pressed="false"><span class="ico ico-phone" aria-hidden="true"></span></button>
         <span class="language-box">
@@ -39,6 +42,7 @@
     </header>
 
     <p id="notice" class="notice" hidden></p>
+    <p id="model-strip" class="model-strip" hidden></p>
     <p id="stale" class="stale" role="status" hidden></p>
 
     <main class="stage">

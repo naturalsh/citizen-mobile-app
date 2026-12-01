@@ -81,10 +81,11 @@ const writable = name => (name && [...name].every(letter => letter.codePointAt(0
 
 const byKind = (big, middle, small, path) => ['match', ['get', 'kind'], BIG, big, MIDDLE, middle, PATHS, path, small];
 const wide = (more = 0) => ['interpolate', ['exponential', 1.6], ['zoom'],
+    9, ['+', more, byKind(1.1, 0.8, 0.4, 0.2)],
     11, ['+', more, byKind(1.5, 1, 0.5, 0.3)],
     15, ['+', more, byKind(6, 4.5, 3, 1.5)],
     18, ['+', more, byKind(22, 17, 13, 5)]];
-const mark = ['interpolate', ['linear'], ['zoom'], 12, 2.5, 15, 4, 18, 7];
+const mark = ['interpolate', ['linear'], ['zoom'], 9, 1.8, 12, 2.5, 15, 4, 18, 7];
 const is = name => ['==', ['get', 'group'], name];
 const round = {'line-cap': 'round', 'line-join': 'round'};
 
@@ -93,10 +94,28 @@ function style() {
     return {
         version: 8,
         glyphs: `${new URL('vendor/fonts/', location.href).href}{fontstack}/{range}.pbf`,
-        sources: {streets: source(), drone: source(), route: source(), places: source()},
+        sources: {streets: source(), drone: source(), hazards: source(), route: source(), places: source()},
         layers: [
             {id: 'ground', type: 'background', paint: {'background-color': '#e8ebf0'}},
             {id: 'drone', type: 'fill', source: 'drone', paint: {'fill-color': '#f8fafc'}},
+            {id: 'hazard-flood-fill', type: 'fill', source: 'hazards',
+             filter: ['in', ['get', 'kind'], ['literal', ['flood_observed', 'flood_forecast']]],
+             paint: {'fill-color': '#0284c7', 'fill-opacity': 0.28}},
+            {id: 'hazard-flood-line', type: 'line', source: 'hazards',
+             filter: ['in', ['get', 'kind'], ['literal', ['flood_observed', 'flood_forecast']]],
+             paint: {'line-color': '#0369a1', 'line-width': 2, 'line-opacity': 0.85}},
+            {id: 'hazard-fire-forecast-fill', type: 'fill', source: 'hazards',
+             filter: ['==', ['get', 'kind'], 'fire_forecast'],
+             paint: {'fill-color': '#f97316', 'fill-opacity': 0.16}},
+            {id: 'hazard-fire-forecast-line', type: 'line', source: 'hazards',
+             filter: ['==', ['get', 'kind'], 'fire_forecast'],
+             paint: {'line-color': '#ea580c', 'line-width': 2, 'line-dasharray': [3, 2]}},
+            {id: 'hazard-fire-fill', type: 'fill', source: 'hazards',
+             filter: ['in', ['get', 'kind'], ['literal', ['fire_observed', 'fire_hand']]],
+             paint: {'fill-color': '#dc2626', 'fill-opacity': 0.28}},
+            {id: 'hazard-fire-line', type: 'line', source: 'hazards',
+             filter: ['in', ['get', 'kind'], ['literal', ['fire_observed', 'fire_hand']]],
+             paint: {'line-color': '#b91c1c', 'line-width': 2}},
             {id: 'street-edge', type: 'line', source: 'streets', layout: round, paint: {'line-color': '#c0c7d2', 'line-width': wide(2)}},
             {id: 'street', type: 'line', source: 'streets', layout: round, paint: {'line-color': '#ffffff', 'line-width': wide()}},
             {id: 'drone-edge', type: 'line', source: 'drone',
@@ -196,7 +215,7 @@ export function createMap(container, on) {
     const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     let map;
     try {
-        map = new maplibregl.Map({container, style: style(), center: [0, 0], zoom: 11, minZoom: 11, maxZoom: 19,
+        map = new maplibregl.Map({container, style: style(), center: [0, 0], zoom: 11, minZoom: 8.5, maxZoom: 19,
                                   attributionControl: false, dragRotate: false, pitchWithRotate: false, touchPitch: false,
                                   renderWorldCopies: false});
     } catch (problem) {
@@ -218,7 +237,7 @@ export function createMap(container, on) {
         placeLayers().forEach(layer => map.addLayer(layer));
     });
 
-    let pack = null, picking = false, bubble = null, first = true, credit = true;
+    let pack = null, picking = false, bubble = null, lastAreaId = null, credit = true;
     const dot = document.createElement('div');
     dot.className = 'you';
     dot.setAttribute('aria-label', t('you'));
@@ -274,6 +293,7 @@ export function createMap(container, on) {
                     type: 'Feature', geometry: {type: 'Point', coordinates: [place.lon, place.lat]},
                     properties: {id: place.id, kind: place.kind, sign: takesPeople(place) ? place.kind : `${place.kind}-off`,
                                  name: writable(place.name)}})));
+                set('hazards', pack.hazards?.features || []);
                 if (pack.drone) {
                     const [south, west, north, east] = pack.drone.bbox;
                     set('drone', [{type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[
@@ -284,11 +304,13 @@ export function createMap(container, on) {
                     flight.remove();
                 }
                 relabel();
-                if (first) {
-                    first = false;
+                if (lastAreaId !== pack.area.id) {
+                    lastAreaId = pack.area.id;
                     map.resize();
-                    map.setMaxBounds(box(pack.area.bbox, BEYOND));
-                    map.fitBounds(pack.drone ? box(pack.drone.bbox, AROUND) : box(pack.area.bbox, 0), {duration: 0});
+                    map.setMaxBounds(null);
+                    const target = pack.focus_bbox ? box(pack.focus_bbox, 0) : pack.drone ? box(pack.drone.bbox, AROUND) : box(pack.area.bbox, 0);
+                    map.fitBounds(target, {duration: 0, padding: 24});
+                    map.setMaxBounds(box(pack.area.bbox, Math.max(BEYOND, 0.08)));
                 }
             });
         },

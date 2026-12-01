@@ -18,11 +18,12 @@ import {networkInterfaces} from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 
-import {mergeFeed} from './dashboard_feed.mjs';
+import {buildAreaPack, getAreas} from './scenario_packs.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const APP_DIR = path.join(ROOT, 'citizen_app');
 const PUBLIC_DIR = path.join(ROOT, 'public');
+const SCENARIOS_DIR = process.env.DASHBOARD_SCENARIOS_DIR || path.resolve(ROOT, '..', 'OPERATOR-JOINT-DASHBOARD', 'public', 'scenarios');
 
 const MIME = {
     '.html': 'text/html; charset=utf-8',
@@ -112,8 +113,8 @@ function parseArgs(argv) {
     let port = Number(process.env.PORT || 3000);
     let host = process.env.HOST || '0.0.0.0';
     let api = process.env.DRONE_VISION_API || '';
-    let hub = process.env.DASHBOARD_HUB_URL || '';
-    const dashboardAreas = parseAreaMap(process.env.DASHBOARD_AREAS || 'defne:hatay_quake');
+    let hub = process.env.DASHBOARD_HUB_URL ?? 'http://127.0.0.1:8020';
+    const dashboardAreas = parseAreaMap(process.env.DASHBOARD_AREAS || 'defne:hatay_quake,marmaris:marmaris_2022,thessaly:thessaly_flood_2023');
     let withVoice = false;
     for (let i = 2; i < argv.length; i++) {
         if ((argv[i] === '--port' || argv[i] === '-p') && argv[i + 1]) port = Number(argv[++i]);
@@ -122,7 +123,8 @@ function parseArgs(argv) {
         else if (argv[i] === '--hub' && argv[i + 1]) hub = argv[++i];
         else if (argv[i] === '--with-voice') withVoice = true;
     }
-    return {port, host, api: api.replace(/\/+$/, ''), hub: hub.replace(/\/+$/, ''), dashboardAreas, withVoice};
+    const cleanHub = hub === 'off' || hub === 'none' ? '' : hub.replace(/\/+$/, '');
+    return {port, host, api: api.replace(/\/+$/, ''), hub: cleanHub, dashboardAreas, withVoice};
 }
 
 function citizenShell(folder) {
@@ -192,46 +194,39 @@ function lanAddresses() {
 
 const {port, host, api, hub, dashboardAreas, withVoice} = parseArgs(process.argv);
 
-const FEED_TTL_MS = 2000;
-const basePackCache = new Map();
+const FEED_TTL_MS = 750;
 const feedCache = new Map();
 const mergedPackCache = new Map();
 
-function loadBasePack(area) {
-    if (basePackCache.has(area)) return basePackCache.get(area);
-    const filePath = safePath(PUBLIC_DIR, path.join('areas', area, 'pack.json'));
-    if (!filePath || !existsSync(filePath) || !statSync(filePath).isFile()) return null;
-    const pack = JSON.parse(readFileSync(filePath, 'utf8'));
-    basePackCache.set(area, pack);
-    return pack;
-}
-
 async function getFeed(scenario) {
+    if (!hub) return null;
     const now = Date.now();
     const cached = feedCache.get(scenario);
     if (cached && now - cached.at < FEED_TTL_MS) return cached.feed;
     try {
         const res = await fetch(`${hub}/api/citizen/${encodeURIComponent(scenario)}`, {
             headers: {Accept: 'application/json'},
-            signal: AbortSignal.timeout(3000),
+            signal: AbortSignal.timeout(2500),
         });
-        if (!res.ok) return null;
+        if (!res.ok) {
+            feedCache.set(scenario, {at: now, feed: null});
+            return null;
+        }
         const feed = await res.json();
         feedCache.set(scenario, {at: now, feed});
         return feed;
     } catch {
+        feedCache.set(scenario, {at: now, feed: null});
         return null;
     }
 }
 
 function getMergedPack(area, feed) {
-    const base = loadBasePack(area);
-    if (!base) return null;
-    const key = `${area}:${feed.revision || ''}`;
+    const key = `${area}:${feed ? feed.revision : 'offline'}`;
     const cached = mergedPackCache.get(area);
     if (cached && cached.key === key) return cached.pack;
-    const pack = mergeFeed(base, feed);
-    mergedPackCache.set(area, {key, pack});
+    const pack = buildAreaPack(area, feed, PUBLIC_DIR, SCENARIOS_DIR);
+    if (pack) mergedPackCache.set(area, {key, pack});
     return pack;
 }
 
@@ -299,24 +294,25 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname.startsWith('/public/')) {
-        if (hub) {
-            const match = /^\/public\/areas\/([^/]+)\/(revision|pack)\.json$/.exec(pathname);
-            if (match) {
-                const area = decodeURIComponent(match[1]);
-                const kind = match[2];
-                const scenario = dashboardAreas.get(area);
-                if (scenario) {
-                    const feed = await getFeed(scenario);
-                    if (feed) {
-                        const merged = getMergedPack(area, feed);
-                        if (merged) {
-                            const payload = kind === 'revision'
-                                ? {revision: merged.revision, generated_at: merged.generated_at}
-                                : merged;
-                            res.writeHead(200, {...CITIZEN_HEADERS, 'Content-Type': 'application/json; charset=utf-8'});
-                            return res.end(JSON.stringify(payload));
-                        }
-                    }
+        if (!api && pathname === '/public/areas.json') {
+            const areas = getAreas(PUBLIC_DIR, SCENARIOS_DIR);
+            res.writeHead(200, {...CITIZEN_HEADERS, 'Content-Type': 'application/json; charset=utf-8'});
+            return res.end(JSON.stringify(areas));
+        }
+        const match = /^\/public\/areas\/([^/]+)\/(revision|pack)\.json$/.exec(pathname);
+        if (match && (!api || hub)) {
+            const area = decodeURIComponent(match[1]);
+            const kind = match[2];
+            const scenario = dashboardAreas.get(area);
+            if (scenario || area === 'marmaris' || area === 'thessaly') {
+                const feed = scenario ? await getFeed(scenario) : null;
+                const merged = getMergedPack(area, feed);
+                if (merged) {
+                    const payload = kind === 'revision'
+                        ? {revision: merged.revision, generated_at: merged.generated_at}
+                        : merged;
+                    res.writeHead(200, {...CITIZEN_HEADERS, 'Content-Type': 'application/json; charset=utf-8'});
+                    return res.end(JSON.stringify(payload));
                 }
             }
         }

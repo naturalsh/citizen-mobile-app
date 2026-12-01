@@ -49,6 +49,18 @@ function statusFromFinding(finding) {
     return 'blocked';
 }
 
+export function fireCirclePolygon(lon, lat, radiusM, steps = 32) {
+    const cosLat = Math.cos((lat * Math.PI) / 180) || 1;
+    const ring = [];
+    for (let i = 0; i <= steps; i++) {
+        const ang = (i / steps) * 2 * Math.PI;
+        const dLat = (radiusM * Math.sin(ang)) / METRES_PER_DEG_LAT;
+        const dLon = (radiusM * Math.cos(ang)) / (METRES_PER_DEG_LAT * cosLat);
+        ring.push([Number((lon + dLon).toFixed(6)), Number((lat + dLat).toFixed(6))]);
+    }
+    return {type: 'Polygon', coordinates: [ring]};
+}
+
 export function mergeFeed(basePack, feed) {
     const baseStreets = basePack.streets || [];
     const streets = baseStreets.slice();
@@ -98,9 +110,15 @@ export function mergeFeed(basePack, feed) {
         else if (!st.confirmed) delete st.checked_at;
     }
 
+    const handFireFeatures = [];
     for (const fire of feed?.fires || []) {
         if (fire.out_at) continue;
         if (typeof fire.lon !== 'number' || typeof fire.lat !== 'number' || typeof fire.radius_m !== 'number') continue;
+        handFireFeatures.push({
+            type: 'Feature',
+            geometry: fireCirclePolygon(fire.lon, fire.lat, fire.radius_m),
+            properties: {kind: 'fire_hand', id: fire.id || 'hand-fire'},
+        });
         for (let i = 0; i < baseStreets.length; i++) {
             const d = polylineDistanceMetres(fire.lon, fire.lat, baseStreets[i].line);
             if (d <= fire.radius_m) {
@@ -115,6 +133,19 @@ export function mergeFeed(basePack, feed) {
         }
     }
 
+    let places = basePack.places || [];
+    if (feed?.place_reports && Object.keys(feed.place_reports).length > 0) {
+        places = places.map(p => {
+            const rep = feed.place_reports[p.id];
+            return rep ? {...p, report: {state: rep.state, reported_at: rep.reported_at}} : p;
+        });
+    }
+
+    const existingHazards = basePack.hazards?.features || [];
+    const hazards = existingHazards.length || handFireFeatures.length
+        ? {type: 'FeatureCollection', features: [...existingHazards, ...handFireFeatures]}
+        : undefined;
+
     const revision = createHash('sha256')
         .update(`${basePack.revision || ''}:${feed?.revision || ''}`)
         .digest('hex')
@@ -123,9 +154,12 @@ export function mergeFeed(basePack, feed) {
     const merged = {
         ...basePack,
         streets,
+        places,
         revision,
         generated_at: new Date().toISOString(),
     };
+
+    if (hazards) merged.hazards = hazards;
 
     if (feed?.notice) {
         merged.notice = {

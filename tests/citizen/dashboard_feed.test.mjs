@@ -2,9 +2,17 @@
    Run:  node --test tests/citizen/dashboard_feed.test.mjs
 */
 import assert from 'node:assert/strict';
+import path from 'node:path';
 import test from 'node:test';
+import {fileURLToPath} from 'node:url';
 
 import {mergeFeed} from '../../dashboard_feed.mjs';
+import {buildAreaPack, getAreas} from '../../scenario_packs.mjs';
+import {buildNetwork, nearest, reach, route} from '../../citizen_app/route.js';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+const PUBLIC_DIR = path.join(ROOT, 'public');
+const SCENARIOS_DIR = path.resolve(ROOT, '..', 'OPERATOR-JOINT-DASHBOARD', 'public', 'scenarios');
 
 function samplePack() {
     return {
@@ -130,4 +138,43 @@ test('a fire marked as out blocks nothing', () => {
     assert.equal(merged.streets[1].status, 'open');
     assert.equal(merged.streets[2].status, 'no_data');
     assert.equal(merged.notice, undefined);
+});
+
+test('multi-scenario packs for marmaris and thessaly include hazards, reachable places, and react to clock_at', () => {
+    const areas = getAreas(PUBLIC_DIR, SCENARIOS_DIR);
+    assert.deepEqual(areas.map(a => a.id), ['defne', 'marmaris', 'thessaly']);
+
+    const mEarly = buildAreaPack('marmaris', {clock_at: Date.parse('2022-06-22T01:02:00Z'), fires: [], road_findings: []}, PUBLIC_DIR, SCENARIOS_DIR);
+    const mLate = buildAreaPack('marmaris', {clock_at: Date.parse('2022-06-24T01:00:00Z'), fires: [], road_findings: []}, PUBLIC_DIR, SCENARIOS_DIR);
+    assert.ok(mEarly.model_summary.blocked > 50);
+    assert.ok(mLate.model_summary.blocked > mEarly.model_summary.blocked);
+    assert.ok(mLate.hazards.features.length > 0);
+    assert.notEqual(mEarly.revision, mLate.revision);
+
+    const mNet = buildNetwork(mLate);
+    const mStart = nearest(mNet, mLate.example_position);
+    assert.ok(mStart, 'marmaris example_position must snap to street network');
+    const mReached = reach(mNet, mStart);
+    for (const p of mLate.places) {
+        const end = nearest(mNet, [p.lon, p.lat]);
+        assert.ok(end, `marmaris place ${p.id} must snap to street network`);
+        assert.ok(route(mNet, mReached, mStart, end), `marmaris place ${p.id} must be routable`);
+    }
+
+    const tEarly = buildAreaPack('thessaly', {clock_at: Date.parse('2023-09-06T07:00:00Z'), fires: [], road_findings: []}, PUBLIC_DIR, SCENARIOS_DIR);
+    const tSame = buildAreaPack('thessaly', {clock_at: Date.parse('2023-09-06T07:05:00Z'), fires: [], road_findings: []}, PUBLIC_DIR, SCENARIOS_DIR);
+    const tLate = buildAreaPack('thessaly', {clock_at: Date.parse('2023-09-10T09:15:00Z'), fires: [], road_findings: []}, PUBLIC_DIR, SCENARIOS_DIR);
+    assert.equal(tEarly.revision, tSame.revision, 'revision stays stable between change timestamps');
+    assert.ok(tLate.model_summary.blocked > tEarly.model_summary.blocked);
+    assert.ok(tLate.hazards.features.length >= 4);
+
+    const tNet = buildNetwork(tLate);
+    const tStart = nearest(tNet, tLate.example_position);
+    assert.ok(tStart, 'thessaly example_position must snap to street network');
+    const tReached = reach(tNet, tStart);
+    for (const p of tLate.places) {
+        const end = nearest(tNet, [p.lon, p.lat]);
+        assert.ok(end, `thessaly place ${p.id} must snap to street network`);
+        assert.ok(route(tNet, tReached, tStart, end), `thessaly place ${p.id} must be routable`);
+    }
 });
