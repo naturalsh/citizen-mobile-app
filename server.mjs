@@ -5,6 +5,8 @@
    - Applies the exact same strict Content-Security-Policy & privacy headers as drone_vision/service.py
    - Serves /public/ from the bundled local snapshot (public/), OR proxies /public/ to a live
      drone-vision backend when --api <url> or DRONE_VISION_API=<url> is set
+   - Optionally overlays OPERATOR-JOINT-DASHBOARD's citizen feed onto mapped area packs when
+     --hub <url> or DASHBOARD_HUB_URL=<url> is set (areas via DASHBOARD_AREAS, default defne:hatay_quake)
    - Binds to 0.0.0.0 by default so phones on the same Wi-Fi can open it directly
 */
 
@@ -15,6 +17,8 @@ import http from 'node:http';
 import {networkInterfaces} from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
+
+import {mergeFeed} from './dashboard_feed.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const APP_DIR = path.join(ROOT, 'citizen_app');
@@ -92,18 +96,33 @@ function createLiveKitToken({apiKey, apiSecret, identity, roomName, ttlSeconds =
     return `${header}.${payload}.${sig}`;
 }
 
+function parseAreaMap(raw) {
+    const map = new Map();
+    for (const pair of (raw || '').split(',')) {
+        const idx = pair.indexOf(':');
+        if (idx === -1) continue;
+        const area = pair.slice(0, idx).trim();
+        const scenario = pair.slice(idx + 1).trim();
+        if (area && scenario) map.set(area, scenario);
+    }
+    return map;
+}
+
 function parseArgs(argv) {
     let port = Number(process.env.PORT || 3000);
     let host = process.env.HOST || '0.0.0.0';
     let api = process.env.DRONE_VISION_API || '';
+    let hub = process.env.DASHBOARD_HUB_URL || '';
+    const dashboardAreas = parseAreaMap(process.env.DASHBOARD_AREAS || 'defne:hatay_quake');
     let withVoice = false;
     for (let i = 2; i < argv.length; i++) {
         if ((argv[i] === '--port' || argv[i] === '-p') && argv[i + 1]) port = Number(argv[++i]);
         else if (argv[i] === '--host' && argv[i + 1]) host = argv[++i];
         else if (argv[i] === '--api' && argv[i + 1]) api = argv[++i];
+        else if (argv[i] === '--hub' && argv[i + 1]) hub = argv[++i];
         else if (argv[i] === '--with-voice') withVoice = true;
     }
-    return {port, host, api: api.replace(/\/+$/, ''), withVoice};
+    return {port, host, api: api.replace(/\/+$/, ''), hub: hub.replace(/\/+$/, ''), dashboardAreas, withVoice};
 }
 
 function citizenShell(folder) {
@@ -171,7 +190,50 @@ function lanAddresses() {
     return out;
 }
 
-const {port, host, api, withVoice} = parseArgs(process.argv);
+const {port, host, api, hub, dashboardAreas, withVoice} = parseArgs(process.argv);
+
+const FEED_TTL_MS = 2000;
+const basePackCache = new Map();
+const feedCache = new Map();
+const mergedPackCache = new Map();
+
+function loadBasePack(area) {
+    if (basePackCache.has(area)) return basePackCache.get(area);
+    const filePath = safePath(PUBLIC_DIR, path.join('areas', area, 'pack.json'));
+    if (!filePath || !existsSync(filePath) || !statSync(filePath).isFile()) return null;
+    const pack = JSON.parse(readFileSync(filePath, 'utf8'));
+    basePackCache.set(area, pack);
+    return pack;
+}
+
+async function getFeed(scenario) {
+    const now = Date.now();
+    const cached = feedCache.get(scenario);
+    if (cached && now - cached.at < FEED_TTL_MS) return cached.feed;
+    try {
+        const res = await fetch(`${hub}/api/citizen/${encodeURIComponent(scenario)}`, {
+            headers: {Accept: 'application/json'},
+            signal: AbortSignal.timeout(3000),
+        });
+        if (!res.ok) return null;
+        const feed = await res.json();
+        feedCache.set(scenario, {at: now, feed});
+        return feed;
+    } catch {
+        return null;
+    }
+}
+
+function getMergedPack(area, feed) {
+    const base = loadBasePack(area);
+    if (!base) return null;
+    const key = `${area}:${feed.revision || ''}`;
+    const cached = mergedPackCache.get(area);
+    if (cached && cached.key === key) return cached.pack;
+    const pack = mergeFeed(base, feed);
+    mergedPackCache.set(area, {key, pack});
+    return pack;
+}
 
 if (withVoice) {
     const child = spawn('bash', [path.join(ROOT, 'scripts', 'start-voice-agent.sh')], {
@@ -237,6 +299,27 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname.startsWith('/public/')) {
+        if (hub) {
+            const match = /^\/public\/areas\/([^/]+)\/(revision|pack)\.json$/.exec(pathname);
+            if (match) {
+                const area = decodeURIComponent(match[1]);
+                const kind = match[2];
+                const scenario = dashboardAreas.get(area);
+                if (scenario) {
+                    const feed = await getFeed(scenario);
+                    if (feed) {
+                        const merged = getMergedPack(area, feed);
+                        if (merged) {
+                            const payload = kind === 'revision'
+                                ? {revision: merged.revision, generated_at: merged.generated_at}
+                                : merged;
+                            res.writeHead(200, {...CITIZEN_HEADERS, 'Content-Type': 'application/json; charset=utf-8'});
+                            return res.end(JSON.stringify(payload));
+                        }
+                    }
+                }
+            }
+        }
         if (api) return proxyPublic(req, res, api, pathname + url.search);
         const rel = pathname.slice('/public/'.length);
         const filePath = safePath(PUBLIC_DIR, rel);
@@ -258,5 +341,10 @@ server.listen(port, host, () => {
     for (const ip of lanAddresses()) {
         console.log(`  Phone (LAN):  http://${ip}:${port}/app/`);
     }
-    console.log(`  Data source:  ${api ? `Live proxy -> ${api}` : 'Bundled offline snapshot (public/)'}\n`);
+    console.log(`  Data source:  ${api ? `Live proxy -> ${api}` : 'Bundled offline snapshot (public/)'}`);
+    if (hub) {
+        const areas = [...dashboardAreas.entries()].map(([a, s]) => `${a}:${s}`).join(', ');
+        console.log(`  Dashboard hub: ${hub} (areas: ${areas})`);
+    }
+    console.log('');
 });

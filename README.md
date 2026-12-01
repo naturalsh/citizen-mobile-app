@@ -41,6 +41,16 @@ By default, the server serves the bundled offline snapshot in `public/` (Antakya
 node server.mjs --api http://127.0.0.1:8000
 ```
 
+### Connecting to the Operator joint dashboard
+
+To overlay road findings, hand-marked fires, and citizen notices from `OPERATOR-JOINT-DASHBOARD` (hub on port `8020`) directly onto the area pack (default mapping `DASHBOARD_AREAS=defne:hatay_quake`):
+
+```bash
+node server.mjs --hub http://127.0.0.1:8020
+```
+
+If the hub is unreachable, the server falls back to the bundled offline snapshot.
+
 ## Tests
 
 ```bash
