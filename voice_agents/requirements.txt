@@ -11,5 +11,6 @@ livekit-plugins-cartesia>=1.8.8
 livekit-plugins-silero>=1.8.8
 livekit-plugins-azure>=1.8.8
 livekit-plugins-noise-cancellation>=0.3.2
-livekit-plugins-elevenlabs>=1.8.8
+livekit-plugins-elevenlabs>=1.9  # scribe_v2_realtime speech-to-text
+livekit-plugins-google>=1.9  # Gemini STT/TTS when there is no ElevenLabs key (GeminiSTT, GeminiTTS)
 elevenlabs>=2.74

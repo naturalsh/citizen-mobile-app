@@ -1,4 +1,7 @@
-"""LiveKit voice worker: caller audio -> Soniox -> brain.turn() -> Cartesia or Azure -> caller.
+"""LiveKit voice worker: caller audio -> speech-to-text -> brain.turn() -> text-to-speech -> caller.
+
+Speech goes through ElevenLabs when ELEVENLABS_API_KEY is set, else Gemini (GEMINI_API_KEY);
+VOICE_STT / VOICE_TTS can still pick Soniox, Cartesia or Azure (voice/config.py).
 
     .venv/bin/python -m voice.agent console   # talk through your laptop mic, no LiveKit server
     .venv/bin/python -m voice.agent start     # join LiveKit Cloud; call from the Agent Console or a phone
@@ -27,9 +30,9 @@ from livekit.agents.voice import (
 from livekit import api, rtc
 from livekit.agents.voice import room_io
 from livekit.agents.voice.events import CloseReason
-from livekit.plugins import silero, soniox
+from livekit.plugins import silero
 
-from . import config, fillers, keywords, load, recordings, telephony, voices
+from . import config, fillers, keywords, listen, load, recordings, telephony, voices
 from .call import CallFlow, in_thread
 from .language import LanguageTracker
 from .timing import ReplyTimes
@@ -318,20 +321,13 @@ async def entrypoint(ctx: JobContext) -> None:
     turn_detection = config.turn_detection()
     session = AgentSession(
         vad=ctx.proc.userdata["vad"],
-        stt=keywords.StreetHintSTT(
-            **({"base_url": config.SONIOX_BASE_URL} if config.SONIOX_BASE_URL else {}),
-            params=soniox.STTOptions(
-                model=config.SONIOX_MODEL,
-                language_hints=[flow.lang] + [lang for lang in config.LANGS if lang != flow.lang],
-                enable_language_identification=True,
-                context=keywords.context(),
-                **config.soniox_endpoint_options(),
-            )
-        ),
+        # ElevenLabs Scribe, else Gemini, else Soniox (config.STT_PROVIDER, voice/listen.py).
+        stt=listen.make_stt(flow.lang),
         tts=voices.make_tts(flow.lang),
         **({"turn_handling": {"turn_detection": turn_detection}} if turn_detection else {}),
     )
-    log.info("call %s: turn end from %s %s", flow.call_id, turn_detection or "LiveKit's default",
+    log.info("call %s: stt %s, tts %s, turn end from %s %s", flow.call_id, config.STT_PROVIDER,
+             config.TTS_PROVIDER, turn_detection or "LiveKit's default",
              config.soniox_endpoint_options() or "")
 
     caller_left = False

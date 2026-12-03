@@ -8,6 +8,22 @@ caller audio ──► Silero VAD + Soniox speech-to-text ──► brain.turn_s
 
 The brain decides everything said on the call (see [brain/README.md](../brain/README.md)). This package only moves audio and text, and ends the call when the brain says so.
 
+## Speech providers (ElevenLabs first, Gemini fallback)
+
+`VOICE_PROVIDER=auto` (the default) picks the services that hear and speak for the agent:
+
+| Keys in `.env` | Speech-to-text | Text-to-speech | Turn end |
+|---|---|---|---|
+| `ELEVENLABS_API_KEY` set | ElevenLabs Scribe realtime (`scribe_v2_realtime`, language detected, keyterms from `keywords.json`) | ElevenLabs Flash v2.5 | VAD (0.5 s of silence) |
+| no ElevenLabs key, `GEMINI_API_KEY` set | Gemini live transcription (`GeminiSTT`) | Gemini TTS (`GeminiTTS`, voice `GEMINI_TTS_VOICE`) | VAD |
+| neither | Soniox | Cartesia | Soniox |
+
+The choice is made once when the worker starts; it does not switch mid-call if ElevenLabs runs out of
+credits. `VOICE_STT` and `VOICE_TTS` override each side (e.g. `VOICE_STT=soniox` to keep Soniox's
+mid-call street hints, which only Soniox has). The brain always uses Gemini. Gemini speech calls do
+not go through `brain/budget.py`, which counts only the brain's requests. Not yet tried on a live call;
+unit tests: `tests/test_voice_providers.py`.
+
 ## Keys checklist
 
 Also tracked, with links, in the pinned [issue #3](https://github.com/pro56john/Voice_Agents_Hackathon/issues/3). Shown with a link for each missing key every time the worker starts, and by:
@@ -159,5 +175,6 @@ The exact Twilio and LiveKit screens may differ from these steps; the linked gui
 | `recordings.py`, `prerecord.py` | Pre-recorded fixed lines: finding and playing them, and recording them once with the ElevenLabs SDK (which reports the characters charged). |
 | `voices.py` | Text-to-speech provider (Cartesia, Azure or ElevenLabs) and the voice for each language. |
 | `keywords.json`, `keywords.py` | Disaster terms, place names, the demo regions' places and the caller's area streets, boosted in speech-to-text. |
+| `listen.py` | Builds the speech-to-text: ElevenLabs, Gemini or Soniox (`config.STT_PROVIDER`). |
 | `config.py` | Settings from `.env` (including the turn-end and Soniox endpoint settings) and the keys checklist. |
 | `check.py` | Prints the keys checklist. |

@@ -4,6 +4,7 @@ dist/
 *.log
 .env
 .env.*
+!.env.example
 voice_agents/.env
 voice_agents/.venv/
 voice_agents/output/

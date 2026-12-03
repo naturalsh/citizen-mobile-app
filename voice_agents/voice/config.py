@@ -23,7 +23,7 @@ SONIOX_BASE_URL = os.getenv("SONIOX_BASE_URL", "")
 # hesitation and intonation, so "εε…" plus a pause doesn't end the turn. "vad": silence only
 # (Silero VAD + LiveKit's 0.5 s delay). "livekit": LiveKit's own audio turn detector, the
 # setting used before; it has no Greek.
-TURN_DETECTION = os.getenv("VOICE_TURN_DETECTION", "stt").lower()
+TURN_DETECTION = os.getenv("VOICE_TURN_DETECTION", "").lower()  # set below, once the STT provider is known
 # Soniox endpoint settings, used when VOICE_TURN_DETECTION=stt
 # (https://soniox.com/docs/stt/rt/endpoint-detection).
 # Longest wait after speech before the turn ends, 500-3000 ms (Soniox's default 2000).
@@ -58,8 +58,46 @@ HOLD_AFTER_S = float(os.getenv("VOICE_HOLD_AFTER_S", "2.5"))
 MAX_CALLS = int(os.getenv("VOICE_MAX_CALLS", "3"))
 CPU_LIMIT = float(os.getenv("VOICE_CPU_LIMIT", "0.95"))
 
-# Text-to-speech provider: "cartesia" (default), "azure" or "elevenlabs".
-TTS_PROVIDER = os.getenv("VOICE_TTS", "cartesia").lower()
+# ElevenLabs key: set by `npx @elevenlabs/cli onboard` as ELEVENLABS_API_KEY (the SDK's name).
+# ELEVEN_API_KEY (the LiveKit plugin's name) still works.
+ELEVENLABS_API_KEY = os.getenv("ELEVENLABS_API_KEY") or os.getenv("ELEVEN_API_KEY", "")
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
+
+# Which services hear and speak for the agent. "auto" (default): ElevenLabs for both when
+# ELEVENLABS_API_KEY is set, else Gemini for both with GEMINI_API_KEY (the brain's key), else
+# the original Soniox + Cartesia. VOICE_STT / VOICE_TTS pick one side by hand.
+VOICE_PROVIDER = os.getenv("VOICE_PROVIDER", "auto").lower()
+
+
+def auto_provider(eleven_key: str = ELEVENLABS_API_KEY, gemini_key: str = GEMINI_API_KEY,
+                  wanted: str = VOICE_PROVIDER) -> str:
+    """elevenlabs, gemini or legacy (Soniox + Cartesia)."""
+    if wanted in ("elevenlabs", "gemini", "legacy"):
+        return wanted
+    if eleven_key:
+        return "elevenlabs"
+    if gemini_key:
+        return "gemini"
+    return "legacy"
+
+
+PROVIDER = auto_provider()
+# Speech-to-text: "elevenlabs", "gemini" or "soniox".
+STT_PROVIDER = (os.getenv("VOICE_STT") or {"legacy": "soniox"}.get(PROVIDER, PROVIDER)).lower()
+# Text-to-speech: "elevenlabs", "gemini", "cartesia" or "azure".
+TTS_PROVIDER = (os.getenv("VOICE_TTS") or {"legacy": "cartesia"}.get(PROVIDER, PROVIDER)).lower()
+# Only Soniox signals the end of the caller's turn itself; with the others the VAD (silence) does.
+if not TURN_DETECTION:
+    TURN_DETECTION = "stt" if STT_PROVIDER == "soniox" else "vad"
+
+# ElevenLabs Scribe realtime (Greek and Turkish among its 90+ languages).
+ELEVENLABS_STT_MODEL = os.getenv("ELEVENLABS_STT_MODEL", "scribe_v2_realtime")
+# Gemini: empty = the LiveKit plugin's default model (gemini-3.5-transcribe-live / gemini-3.1-flash-tts-preview).
+GEMINI_STT_MODEL = os.getenv("GEMINI_STT_MODEL", "")
+GEMINI_TTS_MODEL = os.getenv("GEMINI_TTS_MODEL", "")
+# Gemini voices are multilingual: one voice name for every language unless GEMINI_VOICE_EL etc. are set.
+GEMINI_TTS_VOICE = os.getenv("GEMINI_TTS_VOICE", "Kore")
+GEMINI_VOICES = {lang: os.getenv(f"GEMINI_VOICE_{lang.upper()}") or GEMINI_TTS_VOICE for lang in LANGS}
 CARTESIA_MODEL = os.getenv("CARTESIA_MODEL", "sonic-3")  # sonic-3 is the first with Greek
 # One Cartesia voice per language, picked in the Cartesia dashboard. Empty = Cartesia's default voice.
 CARTESIA_VOICES = {lang: os.getenv(f"CARTESIA_VOICE_{lang.upper()}", "") for lang in LANGS}
@@ -71,9 +109,6 @@ _AZURE_DEFAULTS = {
     "fr": "fr-FR-DeniseNeural",
 }
 AZURE_VOICES = {lang: os.getenv(f"AZURE_VOICE_{lang.upper()}") or voice for lang, voice in _AZURE_DEFAULTS.items()}
-# ElevenLabs key: set by `npx @elevenlabs/cli onboard` as ELEVENLABS_API_KEY (the SDK's name).
-# ELEVEN_API_KEY (the LiveKit plugin's name) still works.
-ELEVENLABS_API_KEY = os.getenv("ELEVENLABS_API_KEY") or os.getenv("ELEVEN_API_KEY", "")
 # ElevenLabs: Flash v2.5 is their fastest model and has Greek and Turkish.
 ELEVENLABS_MODEL = os.getenv("ELEVENLABS_MODEL", "eleven_flash_v2_5")
 # One voice per language, e.g. your own clone for Greek. Empty = ElevenLabs' default voice.
@@ -98,18 +133,18 @@ KEYS = [
     ("LIVEKIT_API_SECRET", "LiveKit Cloud API secret", _LIVEKIT, True),
     (
         "SONIOX_API_KEY",
-        "speech-to-text; permission 'Speech-to-text, real-time' only, US-region project",
+        "speech-to-text (VOICE_STT=soniox); permission 'Speech-to-text, real-time' only, US-region project",
         "https://console.soniox.com -> project -> API keys",
-        True,
+        STT_PROVIDER == "soniox",
     ),
     ("CARTESIA_API_KEY", "text-to-speech (VOICE_TTS=cartesia)", "https://play.cartesia.ai/keys", TTS_PROVIDER == "cartesia"),
-    ("GEMINI_API_KEY", "the brain", "https://aistudio.google.com/app/apikey", True),
+    ("GEMINI_API_KEY", "the brain (and speech when there is no ElevenLabs key)", "https://aistudio.google.com/app/apikey", True),
     ("CARTESIA_VOICE_EL", "Greek voice ID (else Cartesia's default voice)", _CARTESIA_VOICES, False),
     ("CARTESIA_VOICE_TR", "Turkish voice ID", _CARTESIA_VOICES, False),
     ("CARTESIA_VOICE_EN", "English voice ID", _CARTESIA_VOICES, False),
     ("CARTESIA_VOICE_FR", "French voice ID", _CARTESIA_VOICES, False),
-    ("ELEVENLABS_API_KEY", "text-to-speech (VOICE_TTS=elevenlabs)",
-     "npx -y @elevenlabs/cli@latest onboard init (signs in and saves the key)", TTS_PROVIDER == "elevenlabs"),
+    ("ELEVENLABS_API_KEY", "speech-to-text and text-to-speech, used first when set (else Gemini)",
+     "https://elevenlabs.io/app/settings/api-keys", "elevenlabs" in (STT_PROVIDER, TTS_PROVIDER)),
     ("ELEVENLABS_VOICE_EL", "Greek ElevenLabs voice ID, e.g. your clone (else the default voice)", _ELEVEN_VOICES, False),
     ("ELEVENLABS_VOICE_TR", "Turkish ElevenLabs voice ID", _ELEVEN_VOICES, False),
     ("AZURE_SPEECH_KEY", "text-to-speech (VOICE_TTS=azure)", _AZURE, TTS_PROVIDER == "azure"),
@@ -143,10 +178,17 @@ def soniox_endpoint_options() -> dict:
     return options
 
 
+def has_key(name: str) -> bool:
+    if name == "ELEVENLABS_API_KEY":
+        return bool(ELEVENLABS_API_KEY)
+    return bool(os.getenv(name))
+
+
 def checklist() -> str:
-    lines = ["Voice keys checklist (.env):"]
+    lines = [f"Voice: speech-to-text {STT_PROVIDER}, text-to-speech {TTS_PROVIDER}, turn end {TURN_DETECTION}",
+             "Voice keys checklist (.env):"]
     for name, purpose, where, required in KEYS:
-        mark = "x" if os.getenv(name) else " "
+        mark = "x" if has_key(name) else " "
         need = "" if required else " (optional)"
         lines.append(f"  [{mark}] {name}: {purpose}{need}")
         if mark == " ":
@@ -155,4 +197,4 @@ def checklist() -> str:
 
 
 def missing_required() -> list[str]:
-    return [name for name, _, _, required in KEYS if required and not os.getenv(name)]
+    return [name for name, _, _, required in KEYS if required and not has_key(name)]
