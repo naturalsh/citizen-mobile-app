@@ -220,9 +220,14 @@ export async function openVoiceAgent(container) {
                 let textNode = null;
                 let acc = '';
                 try {
+                    // livekit-client yields {index, current, collected} per chunk, not a string:
+                    // `acc += chunk` showed "[object Object]". `collected` is the whole text so far.
                     for await (const chunk of reader) {
                         if (!chunk) continue;
-                        acc += chunk;
+                        if (typeof chunk === 'string') acc += chunk;
+                        else if (typeof chunk.collected === 'string') acc = chunk.collected;
+                        else if (typeof chunk.current === 'string') acc += chunk.current;
+                        else continue;
                         if (!item && logEl) {
                             textNode = document.createTextNode(acc);
                             item = h('p', {class: 'voice-line agent'}, h('strong', {text: '112: '}), textNode);
