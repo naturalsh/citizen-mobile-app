@@ -51,6 +51,15 @@ node server.mjs --hub http://127.0.0.1:8020
 
 If the hub is unreachable, the server falls back to the bundled offline snapshot.
 
+### Voice agent (112 call in the app)
+
+`node server.mjs --with-voice` starts the LiveKit voice worker from the **Voice_Agents** repository
+next to this one (`../Voice_Agents`, or `../Voice_Agents_Hackathon`; `VOICE_AGENTS_DIR` overrides).
+The LiveKit token endpoint (`/api/voice/token`) reads that repository's `.env` too, so the citizen app,
+the voice agent and the field app share one set of keys. The embedded `voice_agents/` copy is used
+only when no Voice_Agents checkout is found. Speech uses ElevenLabs when `ELEVENLABS_API_KEY` is set,
+otherwise Gemini (see `Voice_Agents/voice/README.md`).
+
 ## Tests
 
 ```bash

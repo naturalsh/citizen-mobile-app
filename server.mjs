@@ -49,6 +49,21 @@ const CITIZEN_HEADERS = {
     'Cache-Control': 'no-cache',
 };
 
+/* The voice agent comes from the Voice_Agents repository next to this one (one source, one .env);
+   the embedded voice_agents/ copy is only the fallback when that repository is not checked out.
+   VOICE_AGENTS_DIR overrides both. */
+function findVoiceAgentsDir(root = ROOT, env = process.env) {
+    const candidates = [
+        env.VOICE_AGENTS_DIR,
+        path.resolve(root, '..', 'Voice_Agents'),
+        path.resolve(root, '..', 'Voice_Agents_Hackathon'), // folder name used by START_LOCALLY.md
+        path.join(root, 'voice_agents'),
+    ].filter(Boolean);
+    return candidates.find(dir => existsSync(path.join(dir, 'voice', 'agent.py'))) || path.join(root, 'voice_agents');
+}
+
+const VOICE_AGENTS_DIR = findVoiceAgentsDir();
+
 function loadDotEnv(filePath) {
     const env = {};
     if (!existsSync(filePath)) return env;
@@ -71,7 +86,9 @@ function base64url(input) {
     return Buffer.from(input).toString('base64').replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
 }
 
-function createLiveKitToken({apiKey, apiSecret, identity, roomName, ttlSeconds = 3600}) {
+const VOICE_LANGS = new Set(['el', 'tr', 'en', 'fr']);
+
+function createLiveKitToken({apiKey, apiSecret, identity, roomName, attributes = {}, ttlSeconds = 3600}) {
     const now = Math.floor(Date.now() / 1000);
     const header = base64url(JSON.stringify({alg: 'HS256', typ: 'JWT'}));
     const payload = base64url(JSON.stringify({
@@ -80,6 +97,8 @@ function createLiveKitToken({apiKey, apiSecret, identity, roomName, ttlSeconds =
         nbf: now - 5,
         exp: now + ttlSeconds,
         jti: identity,
+        // Participant attributes the agent sees on join; `lang` = the language the caller chose in the app.
+        ...(Object.keys(attributes).length ? {attributes} : {}),
         video: {
             roomJoin: true,
             room: roomName,
@@ -233,6 +252,7 @@ function getMergedPack(area, feed) {
 if (withVoice) {
     const child = spawn('bash', [path.join(ROOT, 'scripts', 'start-voice-agent.sh')], {
         cwd: ROOT,
+        env: {...process.env, VOICE_AGENTS_DIR},
         stdio: 'inherit',
     });
     process.on('exit', () => child.kill('SIGTERM'));
@@ -243,17 +263,19 @@ const server = http.createServer(async (req, res) => {
     const pathname = url.pathname;
 
     if (pathname === '/api/voice/token' && (req.method === 'GET' || req.method === 'POST')) {
-        const vaEnv = loadDotEnv(path.join(ROOT, 'voice_agents', '.env'));
+        const vaEnv = loadDotEnv(path.join(VOICE_AGENTS_DIR, '.env'));
         const livekitUrl = process.env.LIVEKIT_URL || vaEnv.LIVEKIT_URL || '';
         const apiKey = process.env.LIVEKIT_API_KEY || vaEnv.LIVEKIT_API_KEY || '';
         const apiSecret = process.env.LIVEKIT_API_SECRET || vaEnv.LIVEKIT_API_SECRET || '';
         if (!livekitUrl || !apiKey || !apiSecret) {
             res.writeHead(500, {...CITIZEN_HEADERS, 'Content-Type': 'application/json; charset=utf-8'});
-            return res.end(JSON.stringify({error: 'LiveKit credentials not configured in voice_agents/.env'}));
+            return res.end(JSON.stringify({error: `LiveKit credentials not configured in ${path.relative(ROOT, path.join(VOICE_AGENTS_DIR, '.env'))}`}));
         }
         const identity = `citizen-${randomBytes(4).toString('hex')}`;
         const room = `citizen-112-${Date.now()}-${randomBytes(3).toString('hex')}`;
-        const token = createLiveKitToken({apiKey, apiSecret, identity, roomName: room});
+        const lang = String(url.searchParams.get('lang') || '').toLowerCase();
+        const attributes = VOICE_LANGS.has(lang) ? {lang} : {};
+        const token = createLiveKitToken({apiKey, apiSecret, identity, roomName: room, attributes});
         res.writeHead(200, {...CITIZEN_HEADERS, 'Content-Type': 'application/json; charset=utf-8'});
         return res.end(JSON.stringify({url: livekitUrl, token, room, identity}));
     }

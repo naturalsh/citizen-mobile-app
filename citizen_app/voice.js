@@ -1,7 +1,7 @@
 /* Mobile 112 Voice Agent UI: connects directly to the LiveKit room of the running Voice_Agents backend.
    Supports mic mute/unmute, speaker mute/unmute (agent audio), and switching to text writing mode. */
 
-import {t} from './i18n.js';
+import {language, t} from './i18n.js';
 import {h} from './dom.js';
 
 let activeRoom = null;
@@ -179,7 +179,8 @@ export async function openVoiceAgent(container) {
         const LK = window.LivekitClient;
         if (!LK?.Room) throw new Error('LiveKit client SDK not loaded');
 
-        const res = await fetch('/api/voice/token', {method: 'POST'});
+        // The app's language (menu, top right) is the caller's language: the agent hears and answers in it.
+        const res = await fetch(`/api/voice/token?lang=${encodeURIComponent(language())}`, {method: 'POST'});
         if (!res.ok) {
             const err = await res.json().catch(() => ({}));
             throw new Error(err.error || `HTTP ${res.status}`);
