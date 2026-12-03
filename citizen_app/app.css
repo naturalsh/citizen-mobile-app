@@ -108,24 +108,32 @@ a {-webkit-touch-callout: default}                                  /* a long pr
    --safe-…: how far a notch, round corners or the bar at the bottom reach into the screen (nothing on most phones)
    --gl, --gr: the gutter at the left and at the right: 16 px, or as much as the notch takes */
 .app {position: fixed; inset: 0; display: grid; grid-template-columns: minmax(0, 1fr);
-      grid-template-rows: auto auto auto auto minmax(min(180px, 30%), 1fr) auto auto; background: var(--f7-page-bg-color);
+      grid-template-rows: auto auto auto auto auto minmax(min(180px, 30%), 1fr) auto auto; background: var(--f7-page-bg-color);
       --safe-left: env(safe-area-inset-left, 0px); --safe-right: env(safe-area-inset-right, 0px); --safe-bottom: env(safe-area-inset-bottom, 0px)}
 .app > * {--gl: max(16px, var(--safe-left)); --gr: max(16px, var(--safe-right))}
 .exercise {grid-row: 1}
 .top {grid-row: 2}
 .notice {grid-row: 3}
-.stale {grid-row: 4}
-.stage {grid-row: 5}
-.sheet {grid-row: 6}
-.mobile-nav {grid-row: 7}
+.model-strip {grid-row: 4}
+.stale {grid-row: 5}
+.stage {grid-row: 6}
+.sheet {grid-row: 7}
+.mobile-nav {grid-row: 8}
 
 .exercise {display: none !important}
 .top {display: flex; align-items: center; gap: 4px; padding: calc(6px + env(safe-area-inset-top, 0px)) var(--gr) 6px var(--gl); border-bottom: var(--hair); background: var(--card)}
-.top h1 {flex: 1; min-width: 0; font-size: 20px; font-weight: 700; line-height: 24px; letter-spacing: -0.01em;
-         overflow-wrap: anywhere}                                                        /* a long name takes a second line, it is not cut */
+.title-stack {flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 3px}
+.top h1 {font-size: 19px; font-weight: 700; line-height: 22px; letter-spacing: -0.01em; overflow-wrap: anywhere}
 .area {display: block; color: var(--quiet); font-size: 13px; font-weight: 400; line-height: 18px; letter-spacing: 0}
+.area-select {max-width: 100%; height: 30px; padding: 0 26px 0 10px; border: 1px solid rgba(0, 102, 204, 0.28); border-radius: 999px;
+              background: #eff6ff url("vendor/ionicons/chevron-down-outline.svg") right 8px center / 14px no-repeat;
+              color: #0c4a6e; font-size: 13px; font-weight: 600; line-height: 28px; cursor: pointer;
+              -webkit-appearance: none; appearance: none; text-overflow: ellipsis}
+.area-select:hover {background-color: #dbeafe}
+.area-select option {color: var(--ink); background: #ffffff; font-weight: 500}
 @media (max-width: 359px) {
-    .top h1 {font-size: 17px; line-height: 22px}
+    .top h1 {font-size: 16px; line-height: 20px}
+    .area-select {font-size: 12px; height: 28px; line-height: 26px}
 }
 
 /* The language: on a phone held upright there is no room for its name beside the title, so the chooser is a globe that
@@ -159,6 +167,11 @@ a {-webkit-touch-callout: default}                                  /* a long pr
                  -webkit-mask: url("vendor/ionicons/megaphone-outline.svg") center / contain no-repeat;
                  mask: url("vendor/ionicons/megaphone-outline.svg") center / contain no-repeat}
 .notice strong {display: block; color: var(--quiet); font-size: 13px; font-weight: 400; line-height: 18px}
+.model-strip {display: flex; align-items: center; gap: 8px; padding: 6px var(--gr) 6px var(--gl); border-bottom: var(--hair);
+              background: #f1f5f9; color: #1e293b; font-size: 13px; font-weight: 600; line-height: 18px}
+.model-strip[data-hazard="wildfire"] {background: #fff7ed; color: #9a3412}
+.model-strip[data-hazard="flood"] {background: #f0f9ff; color: #075985}
+.model-strip[data-hazard="earthquake"] {background: #fef2f2; color: #991b1b}
 .stale {display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 8px var(--gr) 8px var(--gl); background: var(--ink);
         color: #ffffff; font-size: 13px; font-weight: 600; line-height: 18px}
 .stale::before {content: ""; flex: none; width: 18px; height: 18px; background-color: currentColor;
@@ -387,12 +400,12 @@ a {-webkit-touch-callout: default}                                  /* a long pr
 @media (min-width: 900px), (orientation: landscape) and (min-width: 560px) {
     html:not(.mobile-view) .app, html:not(.mobile-view) .no-map {
         grid-template-columns: min(420px, 48%) minmax(0, 1fr);
-        grid-template-rows: auto auto auto auto minmax(0, 1fr);
+        grid-template-rows: auto auto auto auto auto minmax(0, 1fr);
     }
-    html:not(.mobile-view) .exercise, html:not(.mobile-view) .top, html:not(.mobile-view) .notice, html:not(.mobile-view) .stale {grid-column: 1 / -1}
-    html:not(.mobile-view) .sheet {grid-column: 1; grid-row: 5; max-height: none; border-top: 0; border-right: var(--hair);
+    html:not(.mobile-view) .exercise, html:not(.mobile-view) .top, html:not(.mobile-view) .notice, html:not(.mobile-view) .model-strip, html:not(.mobile-view) .stale {grid-column: 1 / -1}
+    html:not(.mobile-view) .sheet {grid-column: 1; grid-row: 6; max-height: none; border-top: 0; border-right: var(--hair);
                                    border-radius: 0; box-shadow: none; padding-bottom: var(--safe-bottom); --safe-right: 0px}
-    html:not(.mobile-view) .stage {grid-column: 2; grid-row: 5; --safe-left: 0px; --safe-bottom: env(safe-area-inset-bottom, 0px)}
+    html:not(.mobile-view) .stage {grid-column: 2; grid-row: 6; --safe-left: 0px; --safe-bottom: env(safe-area-inset-bottom, 0px)}
     html:not(.mobile-view) .handle, html:not(.mobile-view) .mobile-nav {display: none}
     html:not(.mobile-view) .tabs {display: flex}
     html:not(.mobile-view) .body {padding-top: 16px}

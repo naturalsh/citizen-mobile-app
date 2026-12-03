@@ -17,7 +17,8 @@ import {openVoiceAgent} from './voice.js';
 
 const PUBLIC = new URL('../public/', location.href);            // what the service lets every citizen read
 const FORMAT = 1;                                               // the kind of pack this page understands (contracts.py: AreaPack.format)
-const CHECK_MS = 15000;                                         // how often the service is asked whether something changed
+const CHECK_MS = 2000;                                          // how often the service is asked whether something changed
+const HAZARD_ICON = {earthquake: '🏚️', wildfire: '🔥', flood: '🌊'};
 const QUICK_MS = 10000, SLOW_MS = 90000;                        // how long to wait for a small answer, and for a whole pack
 const KEEPS = 'caches' in globalThis && 'serviceWorker' in navigator;        // this browser can keep the app and the last pack,
                                                                 // so that both open without a network
@@ -30,6 +31,7 @@ const isWide = () => wide.matches && !document.documentElement.classList.contain
 const $ = id => document.getElementById(id);
 
 const state = {
+    areas: [],
     pack: null, network: null,
     received: null,                 // the last moment the service said that this pack is its newest
     failed: null,                   // the text key of what went wrong while loading
@@ -94,17 +96,24 @@ async function load() {
     $('sheet').replaceChildren(h('p', {class: 'wait', text: t('loading')}));
     const wanted = new URLSearchParams(location.search).get('area');
     try {
-        const known = await store.kept(at('areas.json'));
-        const last = known?.value.find(one => one.has_pack && (!wanted || one.id === wanted));
-        let pack = last ? await store.kept(packOf(last.id)) : null;
+        let areasList = null;
+        try {
+            const liveAreas = await store.live(at('areas.json'), QUICK_MS);
+            areasList = liveAreas.value;
+            liveAreas.keep();
+        } catch {
+            const keptAreas = await store.kept(at('areas.json'));
+            areasList = keptAreas?.value || null;
+        }
+        if (Array.isArray(areasList)) state.areas = areasList.filter(a => a.has_pack);
+
+        const target = state.areas.find(one => one.id === wanted) || state.areas[0];
+        let pack = target ? await store.kept(packOf(target.id)) : null;
         holds.pack = !!pack;
         if (pack?.value.format !== FORMAT) {                    // nothing kept that this page can read: ask the service
-            const areas = await store.live(at('areas.json'), QUICK_MS);
-            const area = areas.value.find(one => one.id === wanted && one.has_pack) || areas.value.find(one => one.has_pack);
-            if (!area) throw new Error('no area has a pack yet');
-            pack = await store.live(packOf(area.id), SLOW_MS);
+            if (!target) throw new Error('no area has a pack yet');
+            pack = await store.live(packOf(target.id), SLOW_MS);
             if (pack.value.format !== FORMAT) return fail('tooOld');          // a newer kind of pack than this page understands
-            areas.keep();
             keepPack(pack);
             answered = true;
         }
@@ -114,6 +123,35 @@ async function load() {
         keepApp();
     } catch (trouble) {
         console.warn('The area could not be loaded:', trouble);
+        fail('noPack');
+    }
+}
+
+async function switchArea(areaId) {
+    if (!areaId || areaId === state.pack?.area.id) return;
+    stopGps();
+    stopPicking(false);
+    Object.assign(state, {position: null, reached: null, routes: new Map(), chosen: null, message: null, asking: false, showAll: false, stepsOpen: false});
+    const nextUrl = new URL(location.href);
+    nextUrl.searchParams.set('area', areaId);
+    history.replaceState(null, '', nextUrl);
+    $('sheet').replaceChildren(h('p', {class: 'wait', text: t('loading')}));
+    try {
+        let pack;
+        try {
+            pack = await store.live(packOf(areaId), SLOW_MS);
+            if (pack.value.format !== FORMAT) return fail('tooOld');
+            keepPack(pack);
+            answered = true;
+        } catch {
+            pack = await store.kept(packOf(areaId));
+            if (!pack || pack.value.format !== FORMAT) throw new Error('area pack unavailable');
+        }
+        usePack(pack.value, pack.received);
+        render();
+        freshness();
+    } catch (trouble) {
+        console.warn('Could not switch area:', trouble);
         fail('noPack');
     }
 }
@@ -214,7 +252,20 @@ function words() {
     const {pack} = state, area = pack ? said(pack.area.name) : '';
     document.documentElement.lang = language();
     document.title = area ? `${t('appName')} · ${area}` : t('appName');
-    $('name').replaceChildren(t('appName'), ...(area ? [h('span', {class: 'area', text: area})] : []));
+    const areaSel = $('area-select');
+    if (areaSel && state.areas.length > 1) {
+        $('name').textContent = t('appName');
+        areaSel.setAttribute('aria-label', t('areaSwitch'));
+        areaSel.replaceChildren(...state.areas.map(a => {
+            const icon = HAZARD_ICON[a.hazard] || '📍';
+            return h('option', {value: a.id, text: `${icon} ${said(a.name)}`});
+        }));
+        if (pack?.area.id) areaSel.value = pack.area.id;
+        areaSel.hidden = false;
+    } else {
+        $('name').replaceChildren(t('appName'), ...(area ? [h('span', {class: 'area', text: area})] : []));
+        if (areaSel) areaSel.hidden = true;
+    }
     $('language').setAttribute('aria-label', t('language'));
     $('about').setAttribute('aria-label', t('about'));
     $('call').setAttribute('aria-label', t('call'));
@@ -236,6 +287,23 @@ function words() {
     if (pack?.notice) {
         $('notice').replaceChildren(h('strong', {text: `${t('notice')} · ${pack.notice.issued_by} · ${clock(pack.notice.issued_at)}`}),
                                     said(pack.notice.text));
+    }
+    const strip = $('model-strip');
+    if (strip) {
+        const ms = pack?.model_summary;
+        if (ms && ms.hazard) {
+            const icon = HAZARD_ICON[ms.hazard] || '';
+            const count = {n: String(ms.blocked)};
+            const label = ms.hazard === 'wildfire' ? t('modelSummary.wildfire', count)
+                : ms.hazard === 'flood' ? t('modelSummary.flood', count)
+                : t('modelSummary.earthquake', count);
+            const timePart = ms.sim_time ? ` · ${clock(ms.sim_time)}` : '';
+            strip.dataset.hazard = ms.hazard;
+            strip.textContent = `${icon} ${label}${timePart}`;
+            strip.hidden = false;
+        } else {
+            strip.hidden = true;
+        }
     }
     $('hint').replaceChildren(h('span', {text: t('tapHint')}), h('button', {type: 'button', onclick: () => stopPicking()}, t('cancel')));
     if (!map) $('map').textContent = t('mapMissing');
@@ -413,6 +481,9 @@ const actions = {
         render();
     },
     example() {
+        if (Array.isArray(state.pack.example_position) && state.pack.example_position.length === 2) {
+            return setPosition(state.pack.example_position, 'example');
+        }
         const [south, west, north, east] = (state.pack.drone || state.pack.area).bbox;          // the middle of what the drone saw
         setPosition([(west + east) / 2, (south + north) / 2], 'example');
     },
@@ -607,6 +678,9 @@ window.addEventListener('appinstalled', () => {
 setLanguage(firstLanguage());
 $('language').replaceChildren(...Object.entries(LANGUAGES).map(([code, name]) => h('option', {value: code, lang: code, text: name})));
 $('language').value = language();
+$('area-select')?.addEventListener('change', event => {
+    switchArea(event.currentTarget.value);
+});
 $('language').addEventListener('change', event => {
     setLanguage(event.currentTarget.value);
     if ($('dialog').open) close();
