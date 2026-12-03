@@ -268,6 +268,8 @@ export async function openVoiceAgent(container) {
         }, 1000);
     } catch (err) {
         console.warn('Voice agent connection failed:', err);
-        setStatus(t('voiceError'), 'error');
+        // Show why (no microphone permission, LiveKit unreachable, token error...), not only the generic line.
+        const reason = String(err?.message || err?.name || err || '').slice(0, 160);
+        setStatus(reason ? `${t('voiceError')} (${reason})` : t('voiceError'), 'error');
     }
 }
